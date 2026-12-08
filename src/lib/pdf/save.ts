@@ -1,5 +1,6 @@
 import { PDFDocument, degrees } from 'pdf-lib';
 import type { Placement, Stamp } from '../types';
+import { displayedRectToUserSpace, normaliseRotation } from './coords';
 
 export type StampedPdfInput = {
 	originalBytes: Uint8Array;
@@ -8,7 +9,7 @@ export type StampedPdfInput = {
 };
 
 /**
- * Apply the given `placements` (already in PDF-point space) to the original
+ * Apply the given `placements` (PDF points, displayed page space) to the original
  * PDF bytes and return a freshly-saved PDF as a `Uint8Array`.
  *
  * - Each unique stamp PNG is embedded once and reused across placements.
@@ -46,12 +47,21 @@ export async function buildStampedPdf({
 		const page = pages[placement.pageIndex];
 		if (!img || !page) continue;
 
+		const rotation = normaliseRotation(page.getRotation().angle);
+		const box = page.getCropBox();
+		const anchor = displayedRectToUserSpace(placement, rotation, [
+			box.x,
+			box.y,
+			box.x + box.width,
+			box.y + box.height
+		]);
+		const angle = rotation + (placement.rotation ?? 0);
 		page.drawImage(img, {
-			x: placement.x,
-			y: placement.y,
+			x: anchor.x,
+			y: anchor.y,
 			width: placement.width,
 			height: placement.height,
-			rotate: placement.rotation ? degrees(placement.rotation) : undefined
+			rotate: angle ? degrees(angle) : undefined
 		});
 	}
 

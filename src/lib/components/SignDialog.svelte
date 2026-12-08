@@ -2,6 +2,7 @@
 	import Modal from './Modal.svelte';
 	import { editor } from '$lib/stores/editor.svelte';
 	import { buildStampedPdf, savePdf, signedFilename } from '$lib/pdf/save';
+	import { displayedRectToUserSpace } from '$lib/pdf/coords';
 	import * as cie from '$lib/cie/api';
 	import type { CertificateInfo, CieStatus, SignatureAppearance } from '$lib/types';
 
@@ -224,11 +225,12 @@
 		const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 		const lines = ['Firmato digitalmente da:', name, `Data: ${when}`];
 		if (reason.trim()) lines.push(`Motivo: ${reason.trim()}`);
-		return {
-			pageIndex: box.pageIndex,
-			rect: [box.x, box.y, box.x + box.width, box.y + box.height],
-			lines
-		};
+		const page = editor.pages[box.pageIndex];
+		const rotation = page?.rotation ?? 0;
+		const rect = page
+			? displayedRectToUserSpace(box, rotation, page.view).rect
+			: ([box.x, box.y, box.x + box.width, box.y + box.height] as [number, number, number, number]);
+		return { pageIndex: box.pageIndex, rect, rotation, lines };
 	}
 
 	function messageOf(err: unknown): string {

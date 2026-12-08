@@ -11,9 +11,9 @@ export type Stamp = {
  * A stamp instance placed on a specific PDF page.
  *
  * Coordinates are stored in PDF points with origin at the bottom-left of the
- * page (the same coordinate space `pdf-lib` uses). This makes the save step
- * trivial and keeps the conversion logic in exactly one place — the overlay
- * components convert from screen-space when creating/dragging/resizing.
+ * page *as displayed*, i.e. after the page's `/Rotate` has been applied. The
+ * overlay components convert from screen-space when creating/dragging/resizing,
+ * and `displayedRectToUserSpace` maps into the page's own user space on save.
  */
 export type Placement = {
 	id: string;
@@ -76,19 +76,28 @@ export type EnrollOutcome = {
 
 /**
  * A visible signature "stamp" appearance passed to the backend when signing.
- * `rect` is `[x0, y0, x1, y1]` in PDF points (bottom-left origin).
+ * `rect` is `[x0, y0, x1, y1]` in the page's unrotated user space (PDF points,
+ * bottom-left origin); `rotation` is the page's `/Rotate`, so the backend can
+ * turn the box content upright.
  */
 export type SignatureAppearance = {
 	pageIndex: number;
 	rect: [number, number, number, number];
+	rotation: PageRotation;
 	lines: string[];
 };
+
+/** A page's `/Rotate`, normalised to a clockwise quarter turn. */
+export type PageRotation = 0 | 90 | 180 | 270;
 
 /** Cached page metadata exposed by the editor store. */
 export type PageMeta = {
 	pageIndex: number;
-	/** Width in PDF points (1/72 inch). */
+	/** Displayed width in PDF points (1/72 inch), after `/Rotate`. */
 	width: number;
-	/** Height in PDF points. */
+	/** Displayed height in PDF points, after `/Rotate`. */
 	height: number;
+	rotation: PageRotation;
+	/** The rendered page box `[x0, y0, x1, y1]` in unrotated user space. */
+	view: [number, number, number, number];
 };

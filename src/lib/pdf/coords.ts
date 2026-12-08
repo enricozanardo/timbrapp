@@ -6,7 +6,58 @@
  * trivial; conversion happens here whenever we touch the DOM.
  */
 
-import type { Placement } from '../types';
+import type { PageRotation, Placement } from '../types';
+
+/** Normalise a `/Rotate` value (any multiple of 90, possibly negative). */
+export function normaliseRotation(degrees: number): PageRotation {
+	const quarter = Math.round(degrees / 90) * 90;
+	return (((quarter % 360) + 360) % 360) as PageRotation;
+}
+
+export type UserSpaceBox = {
+	/** User-space point under the box's displayed bottom-left corner. */
+	x: number;
+	y: number;
+	/** Axis-aligned `[x0, y0, x1, y1]` covering the box in user space. */
+	rect: [number, number, number, number];
+};
+
+/**
+ * Map a box from displayed page space (after `/Rotate`, origin bottom-left)
+ * into the page's unrotated user space, where content is actually drawn.
+ *
+ * `view` is the page box `[x0, y0, x1, y1]` the display is derived from.
+ * Content drawn at the returned anchor must be rotated counter-clockwise by
+ * `rotation` to read upright once the viewer applies `/Rotate`.
+ */
+export function displayedRectToUserSpace(
+	box: Pick<Placement, 'x' | 'y' | 'width' | 'height'>,
+	rotation: PageRotation,
+	view: readonly [number, number, number, number]
+): UserSpaceBox {
+	const [bx, by, bx1, by1] = view;
+	const wu = bx1 - bx;
+	const hu = by1 - by;
+	const map = (u: number, v: number): [number, number] => {
+		switch (rotation) {
+			case 90:
+				return [bx + wu - v, by + u];
+			case 180:
+				return [bx + wu - u, by + hu - v];
+			case 270:
+				return [bx + v, by + hu - u];
+			default:
+				return [bx + u, by + v];
+		}
+	};
+	const [ax, ay] = map(box.x, box.y);
+	const [cx, cy] = map(box.x + box.width, box.y + box.height);
+	return {
+		x: ax,
+		y: ay,
+		rect: [Math.min(ax, cx), Math.min(ay, cy), Math.max(ax, cx), Math.max(ay, cy)]
+	};
+}
 
 export type ScreenRect = {
 	/** CSS pixels from the page overlay's left edge. */

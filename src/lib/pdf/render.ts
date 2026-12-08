@@ -4,6 +4,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import type { PageMeta } from '../types';
+import { normaliseRotation } from './coords';
 
 let workerConfigured = false;
 
@@ -39,7 +40,14 @@ export class LoadedPdf {
 		for (let i = 1; i <= doc.numPages; i++) {
 			const page = await doc.getPage(i);
 			const vp = page.getViewport({ scale: 1 });
-			pages.push({ pageIndex: i - 1, width: vp.width, height: vp.height });
+			const [x0, y0, x1, y1] = page.view;
+			pages.push({
+				pageIndex: i - 1,
+				width: vp.width,
+				height: vp.height,
+				rotation: normaliseRotation(page.rotate),
+				view: [x0, y0, x1, y1]
+			});
 			page.cleanup();
 		}
 		return new LoadedPdf(doc, pages);

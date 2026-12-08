@@ -13,8 +13,8 @@ use crate::cie::error::{CieError, CieResult};
 use crate::cie::pkcs11::CardSigner;
 
 /// A visible signature appearance: where to draw the "stamp" and what text to
-/// show. Coordinates are in PDF points with origin at the bottom-left of the
-/// page (the same space the frontend stores placements in).
+/// show. Coordinates are in PDF points in the page's unrotated user space
+/// (origin bottom-left), i.e. already mapped through the page's `/Rotate`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignatureAppearance {
@@ -22,6 +22,10 @@ pub struct SignatureAppearance {
     pub page_index: usize,
     /// `[x0, y0, x1, y1]` rectangle in PDF points (bottom-left origin).
     pub rect: [f32; 4],
+    /// The page's `/Rotate` (0, 90, 180 or 270); the appearance is
+    /// counter-rotated so it reads upright in the viewer.
+    #[serde(default)]
+    pub rotation: i32,
     /// Text lines drawn top-to-bottom inside the box.
     pub lines: Vec<String>,
 }
@@ -607,8 +611,22 @@ fn build_appearance_xobject(
     doc: &mut Document,
     ap: &SignatureAppearance,
 ) -> CieResult<lopdf::ObjectId> {
-    let w = (ap.rect[2] - ap.rect[0]).abs().max(1.0);
-    let h = (ap.rect[3] - ap.rect[1]).abs().max(1.0);
+    let rotation = ap.rotation.rem_euclid(360);
+    let rect_w = (ap.rect[2] - ap.rect[0]).abs().max(1.0);
+    let rect_h = (ap.rect[3] - ap.rect[1]).abs().max(1.0);
+    // Lay the content out in the displayed orientation; `/Matrix` turns it
+    // into user space, and the viewer maps the rotated BBox onto `/Rect`.
+    let (w, h) = if rotation == 90 || rotation == 270 {
+        (rect_h, rect_w)
+    } else {
+        (rect_w, rect_h)
+    };
+    let matrix: Option<[f32; 6]> = match rotation {
+        90 => Some([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]),
+        180 => Some([-1.0, 0.0, 0.0, -1.0, 0.0, 0.0]),
+        270 => Some([0.0, -1.0, 1.0, 0.0, 0.0, 0.0]),
+        _ => None,
+    };
 
     // Helvetica (standard 14 font — no embedding needed).
     let mut font = Dictionary::new();
@@ -659,6 +677,12 @@ fn build_appearance_xobject(
             Object::Real(h),
         ]),
     );
+    if let Some(m) = matrix {
+        xdict.set(
+            "Matrix",
+            Object::Array(m.iter().map(|&v| Object::Real(v)).collect()),
+        );
+    }
     xdict.set("Resources", Object::Dictionary(resources));
 
     let stream = Stream::new(xdict, content.into_bytes());
@@ -1094,6 +1118,37 @@ mod tests {
             msg.contains("modified after it was signed") || msg.contains("object stream"),
             "unexpected error: {msg}"
         );
+    }
+
+    /// On a `/Rotate 270` page the appearance is laid out in the displayed
+    /// orientation (BBox swapped) and turned into user space by `/Matrix`.
+    #[test]
+    fn appearance_counter_rotates_on_rotated_pages() {
+        let mut doc = Document::with_version("1.5");
+        let ap = SignatureAppearance {
+            page_index: 0,
+            rect: [100.0, 200.0, 160.0, 380.0],
+            rotation: 270,
+            lines: vec!["Firmato digitalmente da:".into()],
+        };
+        let id = build_appearance_xobject(&mut doc, &ap).unwrap();
+        let dict = &doc.get_object(id).unwrap().as_stream().unwrap().dict;
+        let nums = |key: &[u8]| -> Vec<f32> {
+            dict.get(key)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o.as_float().unwrap())
+                .collect()
+        };
+        assert_eq!(nums(b"BBox"), vec![0.0, 0.0, 180.0, 60.0]);
+        assert_eq!(nums(b"Matrix"), vec![0.0, -1.0, 1.0, 0.0, 0.0, 0.0]);
+
+        let upright = SignatureAppearance { rotation: 0, ..ap };
+        let id = build_appearance_xobject(&mut doc, &upright).unwrap();
+        let dict = &doc.get_object(id).unwrap().as_stream().unwrap().dict;
+        assert!(dict.get(b"Matrix").is_err(), "unrotated pages need no /Matrix");
     }
 
     /// Regression: a short first `/ByteRange` (as many third-party signers

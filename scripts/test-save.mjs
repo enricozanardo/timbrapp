@@ -12,6 +12,27 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { PDFDocument, degrees } from 'pdf-lib';
 
+// Mirrors `displayedRectToUserSpace` in src/lib/pdf/coords.ts.
+function displayedToUser(u, v, rotation, [bx, by, bx1, by1]) {
+	const wu = bx1 - bx;
+	const hu = by1 - by;
+	switch (rotation) {
+		case 90:
+			return [bx + wu - v, by + u];
+		case 180:
+			return [bx + wu - u, by + hu - v];
+		case 270:
+			return [bx + v, by + hu - u];
+		default:
+			return [bx + u, by + v];
+	}
+}
+
+function pageView(page) {
+	const box = page.getCropBox();
+	return [box.x, box.y, box.x + box.width, box.y + box.height];
+}
+
 async function buildStampedPdf({ originalBytes, placements, stamps }) {
 	const doc = await PDFDocument.load(originalBytes);
 	const stampById = new Map(stamps.map((s) => [s.id, s]));
@@ -28,16 +49,60 @@ async function buildStampedPdf({ originalBytes, placements, stamps }) {
 		const img = embedded.get(placement.stampId);
 		const page = pages[placement.pageIndex];
 		if (!img || !page) continue;
+		const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+		const [x, y] = displayedToUser(placement.x, placement.y, rotation, pageView(page));
+		const angle = rotation + (placement.rotation ?? 0);
 		page.drawImage(img, {
-			x: placement.x,
-			y: placement.y,
+			x,
+			y,
 			width: placement.width,
 			height: placement.height,
-			rotate: placement.rotation ? degrees(placement.rotation) : undefined
+			rotate: angle ? degrees(angle) : undefined
 		});
 	}
 	return doc.save();
 }
+
+/**
+ * Independent check of the mapping: take the image corners as drawn in user
+ * space (anchor + CCW rotation), push them through the viewer's `/Rotate`
+ * (a clockwise turn of the page box) and compare with the placed rect.
+ */
+function displayedBoundsOfDrawn(placement, rotation, view) {
+	const [bx, by, bx1, by1] = view;
+	const wu = bx1 - bx;
+	const hu = by1 - by;
+	const [ax, ay] = displayedToUser(placement.x, placement.y, rotation, view);
+	const t = (rotation * Math.PI) / 180;
+	const corners = [
+		[0, 0],
+		[placement.width, 0],
+		[0, placement.height],
+		[placement.width, placement.height]
+	].map(([cx, cy]) => {
+		const X = ax + cx * Math.cos(t) - cy * Math.sin(t) - bx;
+		const Y = ay + cx * Math.sin(t) + cy * Math.cos(t) - by;
+		// Clockwise page rotation by `rotation`, re-anchored at the origin.
+		if (rotation === 90) return [Y, wu - X];
+		if (rotation === 180) return [wu - X, hu - Y];
+		if (rotation === 270) return [hu - Y, X];
+		return [X, Y];
+	});
+	const us = corners.map((c) => c[0]);
+	const vs = corners.map((c) => c[1]);
+	return [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)];
+}
+
+for (const rotation of [0, 90, 180, 270]) {
+	const view = [10, 20, 852, 615];
+	const placement = { x: 40, y: 70, width: 120, height: 50 };
+	const got = displayedBoundsOfDrawn(placement, rotation, view);
+	const want = [40, 70, 160, 120];
+	if (got.some((g, i) => Math.abs(g - want[i]) > 1e-6)) {
+		throw new Error(`/Rotate ${rotation}: stamp shown at ${got}, expected ${want}`);
+	}
+}
+console.log('Rotated-page mapping lands stamps upright where placed for 0/90/180/270. OK.');
 
 const originalBytes = await readFile('static/sample.pdf');
 const stampBytes = await readFile('static/stamps/timbro_gorgia.png');

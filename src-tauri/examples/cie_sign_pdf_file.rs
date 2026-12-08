@@ -35,6 +35,7 @@ fn main() {
     let appearance = pades::SignatureAppearance {
         page_index: 0,
         rect: [40.0, 40.0, 300.0, 110.0],
+        rotation: 0,
         lines: vec![
             "Firmato digitalmente da".to_string(),
             cert.subject.clone(),
